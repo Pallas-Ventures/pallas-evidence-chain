@@ -67,6 +67,10 @@ export function canonical(value) { return canonicalSnapshot(snapshot(value)); }
 export function digest(value) {
   return createHash('sha256').update(canonical(value),'utf8').digest('hex');
 }
+function recordDigest(record) {
+  // The record wrapper is not part of the payload's depth allowance.
+  return createHash('sha256').update(canonicalSnapshot(snapshot(record, -1)), 'utf8').digest('hex');
+}
 function safeRecord(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
   const keys = Reflect.ownKeys(record);
@@ -91,7 +95,7 @@ export function append(previous, payload) {
     previousDigest: stablePrevious ? stablePrevious.digest : null,
     payload: stablePayload
   };
-  return { ...entry, digest: digest(entry) };
+  return { ...entry, digest: recordDigest(entry) };
 }
 export function verify(entries, options = {}) {
   try {
@@ -113,7 +117,7 @@ export function verify(entries, options = {}) {
       } else if (!allowPartial && (entry.sequence !== 1 || entry.previousDigest !== null)) return false;
       canonicalSnapshot(entry.payload);
       if (typeof entry.digest !== 'string' || !/^[0-9a-f]{64}$/.test(entry.digest)) return false;
-      const expected = digest({ sequence: entry.sequence, previousDigest: entry.previousDigest, payload: entry.payload });
+      const expected = recordDigest({ sequence: entry.sequence, previousDigest: entry.previousDigest, payload: entry.payload });
       if (!timingSafeEqual(Buffer.from(entry.digest,'hex'),Buffer.from(expected,'hex'))) return false;
       previous = entry;
     }
