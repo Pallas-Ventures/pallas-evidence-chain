@@ -48,7 +48,7 @@ function snapshot(value, depth = 0, seen = new Set(), budget = { visits: 0 }) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) throw new TypeError('Accessors and non-enumerable fields unsupported');
       if (BLOCKED.test(key)) throw new Error('Potentially sensitive field rejected');
-      Object.defineProperty(result, key, { value: snapshot(descriptor.value, depth + 1, seen), enumerable: true, writable: true, configurable: true });
+      Object.defineProperty(result, key, { value: snapshot(descriptor.value, depth + 1, seen, budget), enumerable: true, writable: true, configurable: true });
     }
     return result;
   } finally { seen.delete(value); }
