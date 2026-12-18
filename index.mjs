@@ -60,69 +60,55 @@ export function digest(value) {
   return createHash('sha256').update(canonical(value),'utf8').digest('hex');
 }
 function safeRecord(record) {
-  if (!record || typeof record !== 'object' || Object.getPrototypeOf(record) !== Object.prototype) return false;
-  if (Reflect.ownKeys(record).length !== 4) return false;
-  for (const key of ['sequence', 'previousDigest', 'payload', 'digest']) {
-    const descriptor = Object.getOwnPropertyDescriptor(record, key);
-    if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) return false;
-  }
-  return true;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+  const keys = Reflect.ownKeys(record);
+  return keys.length === 4 && ['sequence','previousDigest','payload','digest'].every(key => {
+    const d = Object.getOwnPropertyDescriptor(record,key);
+    return d && d.enumerable && Object.hasOwn(d,'value');
+  });
 }
-
 export function append(previous, payload) {
   const stablePayload = snapshot(payload);
   canonicalSnapshot(stablePayload);
+  let stablePrevious = null;
   if (previous !== null && previous !== undefined) {
-    if (!safeRecord(previous) || !Number.isSafeInteger(previous.sequence) || previous.sequence < 1 || previous.sequence === Number.MAX_SAFE_INTEGER || typeof previous.digest !== 'string' || !/^[0-9a-f]{64}$/.test(previous.digest)) throw new TypeError('Invalid previous record');
-    if (!verify([previous], {allowPartial:true})) throw new TypeError('Invalid previous record');
+    stablePrevious = snapshot(previous);
+    if (!safeRecord(stablePrevious) || !Number.isSafeInteger(stablePrevious.sequence) ||
+        stablePrevious.sequence < 1 || stablePrevious.sequence === Number.MAX_SAFE_INTEGER ||
+        typeof stablePrevious.digest !== 'string' || !/^[0-9a-f]{64}$/.test(stablePrevious.digest) ||
+        !verify([stablePrevious], {allowPartial:true})) throw new TypeError('Invalid previous record');
   }
-  const entry = { sequence: previous ? previous.sequence + 1 : 1, previousDigest: previous ? previous.digest : null, payload: stablePayload };
+  const entry = {
+    sequence: stablePrevious ? stablePrevious.sequence + 1 : 1,
+    previousDigest: stablePrevious ? stablePrevious.digest : null,
+    payload: stablePayload
+  };
   return { ...entry, digest: digest(entry) };
 }
 export function verify(entries, options = {}) {
-  if (!Array.isArray(entries)) return false;
-  if (entries.length > MAX_ITEMS) return false;
-  if (options === null || typeof options !== 'object') return false;
-  let expectedHeadDigest;
-  let allowPartial = false;
   try {
-    if (Object.getPrototypeOf(options) !== Object.prototype && Object.getPrototypeOf(options) !== null) return false;
-    for (const key of Reflect.ownKeys(options)) {
-      if (key !== 'expectedHeadDigest' && key !== 'allowPartial') return false;
-      const descriptor = Object.getOwnPropertyDescriptor(options, key);
-      if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) return false;
-      if (key === 'expectedHeadDigest') expectedHeadDigest = descriptor.value;
-      if (key === 'allowPartial') allowPartial = descriptor.value;
-    }
+    const stableEntries = snapshot(entries);
+    const stableOptions = snapshot(options);
+    if (!Array.isArray(stableEntries) || !stableOptions || Array.isArray(stableOptions)) return false;
+    const keys = Object.keys(stableOptions);
+    if (keys.some(key => key !== 'expectedHeadDigest' && key !== 'allowPartial')) return false;
+    const { expectedHeadDigest, allowPartial = false } = stableOptions;
     if (typeof allowPartial !== 'boolean') return false;
-  } catch { return false; }
-  try {
-    for (const key of Reflect.ownKeys(entries)) {
-      if (key === 'length') continue;
-      const descriptor = Object.getOwnPropertyDescriptor(entries, key);
-      if (typeof key !== 'string' || !/^(0|[1-9]\d*)$/.test(key) || !descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) return false;
-    }
-    for (let i = 0; i < entries.length; i++) {
-      const descriptor = Object.getOwnPropertyDescriptor(entries, String(i));
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) return false;
-    }
-  } catch { return false; }
-  if (expectedHeadDigest !== undefined && (typeof expectedHeadDigest !== 'string' || !/^[0-9a-f]{64}$/.test(expectedHeadDigest))) return false;
-  let previous = null;
-  try {
-    for (const entry of entries) {
+    if (expectedHeadDigest !== undefined && (typeof expectedHeadDigest !== 'string' || !/^[0-9a-f]{64}$/.test(expectedHeadDigest))) return false;
+    let previous = null;
+    for (const entry of stableEntries) {
       if (!safeRecord(entry) || !Number.isSafeInteger(entry.sequence) || entry.sequence < 1) return false;
       if (Object.keys(entry).sort().join(',') !== 'digest,payload,previousDigest,sequence') return false;
       if (previous) {
         if (entry.sequence !== previous.sequence + 1 || entry.previousDigest !== previous.digest) return false;
       } else if (!allowPartial && (entry.sequence !== 1 || entry.previousDigest !== null)) return false;
-      canonical(entry.payload);
+      canonicalSnapshot(entry.payload);
       if (typeof entry.digest !== 'string' || !/^[0-9a-f]{64}$/.test(entry.digest)) return false;
       const expected = digest({ sequence: entry.sequence, previousDigest: entry.previousDigest, payload: entry.payload });
       if (!timingSafeEqual(Buffer.from(entry.digest,'hex'),Buffer.from(expected,'hex'))) return false;
       previous = entry;
     }
-    if (expectedHeadDigest !== undefined && (entries.length === 0 || previous.digest !== expectedHeadDigest)) return false;
+    if (expectedHeadDigest !== undefined && (stableEntries.length === 0 || previous.digest !== expectedHeadDigest)) return false;
     return true;
   } catch { return false; }
 }
