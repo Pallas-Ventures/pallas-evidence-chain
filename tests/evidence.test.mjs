@@ -139,3 +139,24 @@ test('oversized payload object fails before value traversal', () => {
   const obj = Object.fromEntries(Array.from({length:10001}, (_,i)=>['k'+i,i]));
   assert.throws(() => canonical(obj), /Object property limit/);
 });
+
+test('Proxy get trap is not invoked during canonicalization', () => {
+  let calls = 0;
+  const input = new Proxy({ event: 'safe' }, { get(target, key, receiver) {
+    if (key === 'event') { calls++; return 'changed'; }
+    return Reflect.get(target, key, receiver);
+  }});
+  assert.equal(canonical(input), '{"event":"safe"}');
+  assert.equal(calls, 0);
+});
+test('append uses a single descriptor snapshot rather than re-reading mutable payload', () => {
+  let calls = 0;
+  const input = new Proxy({ event: 'safe' }, { get(target, key, receiver) {
+    if (key === 'event') { calls++; return 'changed'; }
+    return Reflect.get(target, key, receiver);
+  }});
+  const entry = append(null, input);
+  assert.equal(entry.payload.event, 'safe');
+  assert.equal(calls, 0);
+  assert.equal(verify([entry]), true);
+});
