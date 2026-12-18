@@ -217,3 +217,14 @@ test('payload depth 33 is rejected consistently', () => {
   assert.throws(() => canonical(payload), /nesting/);
   assert.throws(() => append(null, payload), /nesting/);
 });
+
+test('cumulative string bytes are bounded before serialization', () => {
+  const part = 'x'.repeat(600000);
+  assert.throws(() => canonical({ first: part, second: part }), /size limit/);
+  assert.throws(() => append(null, { first: part, second: part }), /size limit/);
+});
+test('cumulative object key bytes are bounded before serialization', () => {
+  const keyA = 'a'.repeat(600000);
+  const keyB = 'b'.repeat(600000);
+  assert.throws(() => canonical({ [keyA]: 1, [keyB]: 2 }), /size limit/);
+});
