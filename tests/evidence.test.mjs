@@ -160,3 +160,35 @@ test('append uses a single descriptor snapshot rather than re-reading mutable pa
   assert.equal(calls, 0);
   assert.equal(verify([entry]), true);
 });
+
+test('verify does not invoke Proxy get traps on record fields', () => {
+  const entry = append(null, { event: 'safe' });
+  let calls = 0;
+  const hostile = new Proxy(entry, { get(target, key, receiver) {
+    if (key === 'digest') { calls++; return '0'.repeat(64); }
+    return Reflect.get(target, key, receiver);
+  }});
+  assert.equal(verify([hostile]), true);
+  assert.equal(calls, 0);
+});
+test('verify does not invoke Proxy get traps on chain elements', () => {
+  const entry = append(null, { event: 'safe' });
+  let calls = 0;
+  const hostile = new Proxy([entry], { get(target, key, receiver) {
+    if (key === '0') { calls++; throw new Error('unexpected get'); }
+    return Reflect.get(target, key, receiver);
+  }});
+  assert.equal(verify(hostile), true);
+  assert.equal(calls, 0);
+});
+test('append does not invoke Proxy get traps on previous record', () => {
+  const entry = append(null, { event: 'safe' });
+  let calls = 0;
+  const hostile = new Proxy(entry, { get(target, key, receiver) {
+    if (key === 'digest') { calls++; throw new Error('unexpected get'); }
+    return Reflect.get(target, key, receiver);
+  }});
+  const next = append(hostile, { event: 'next' });
+  assert.equal(verify([entry, next]), true);
+  assert.equal(calls, 0);
+});
