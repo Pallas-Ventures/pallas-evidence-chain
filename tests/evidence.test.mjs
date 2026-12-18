@@ -139,3 +139,92 @@ test('oversized payload object fails before value traversal', () => {
   const obj = Object.fromEntries(Array.from({length:10001}, (_,i)=>['k'+i,i]));
   assert.throws(() => canonical(obj), /Object property limit/);
 });
+
+test('Proxy get trap is not invoked during canonicalization', () => {
+  let calls = 0;
+  const input = new Proxy({ event: 'safe' }, { get(target, key, receiver) {
+    if (key === 'event') { calls++; return 'changed'; }
+    return Reflect.get(target, key, receiver);
+  }});
+  assert.equal(canonical(input), '{"event":"safe"}');
+  assert.equal(calls, 0);
+});
+test('append uses a single descriptor snapshot rather than re-reading mutable payload', () => {
+  let calls = 0;
+  const input = new Proxy({ event: 'safe' }, { get(target, key, receiver) {
+    if (key === 'event') { calls++; return 'changed'; }
+    return Reflect.get(target, key, receiver);
+  }});
+  const entry = append(null, input);
+  assert.equal(entry.payload.event, 'safe');
+  assert.equal(calls, 0);
+  assert.equal(verify([entry]), true);
+});
+
+test('verify does not invoke Proxy get traps on record fields', () => {
+  const entry = append(null, { event: 'safe' });
+  let calls = 0;
+  const hostile = new Proxy(entry, { get(target, key, receiver) {
+    if (key === 'digest') { calls++; return '0'.repeat(64); }
+    return Reflect.get(target, key, receiver);
+  }});
+  assert.equal(verify([hostile]), true);
+  assert.equal(calls, 0);
+});
+test('verify does not invoke Proxy get traps on chain elements', () => {
+  const entry = append(null, { event: 'safe' });
+  let calls = 0;
+  const hostile = new Proxy([entry], { get(target, key, receiver) {
+    if (key === '0') { calls++; throw new Error('unexpected get'); }
+    return Reflect.get(target, key, receiver);
+  }});
+  assert.equal(verify(hostile), true);
+  assert.equal(calls, 0);
+});
+test('append does not invoke Proxy get traps on previous record', () => {
+  const entry = append(null, { event: 'safe' });
+  let calls = 0;
+  const hostile = new Proxy(entry, { get(target, key, receiver) {
+    if (key === 'digest') { calls++; throw new Error('unexpected get'); }
+    return Reflect.get(target, key, receiver);
+  }});
+  const next = append(hostile, { event: 'next' });
+  assert.equal(verify([entry, next]), true);
+  assert.equal(calls, 0);
+});
+
+test('shared acyclic graph cannot expand beyond cumulative traversal budget', () => {
+  let value = { leaf: true };
+  for (let i = 0; i < 28; i++) value = { left: value, right: value };
+  assert.throws(() => canonical(value), /traversal limit/);
+  assert.throws(() => append(null, value), /traversal limit/);
+});
+test('oversized scalar string is rejected before snapshot allocation', () => {
+  assert.throws(() => canonical('x'.repeat(1024 * 1024 + 1)), /size limit/);
+});
+
+test('payload depth 32 survives append, verify, and chained append', () => {
+  let payload = true;
+  for (let i = 0; i < 32; i++) payload = { next: payload };
+  const first = append(null, payload);
+  assert.equal(verify([first]), true);
+  const second = append(first, { event: 'next' });
+  assert.equal(verify([first, second]), true);
+});
+test('payload depth 33 is rejected consistently', () => {
+  let payload = true;
+  for (let i = 0; i < 33; i++) payload = { next: payload };
+  assert.throws(() => canonical(payload), /nesting/);
+  assert.throws(() => append(null, payload), /nesting/);
+});
+
+test('cumulative string bytes are bounded before serialization', () => {
+  const part = 'x'.repeat(600000);
+  assert.throws(() => canonical({ first: part, second: part }), /size limit/);
+  assert.throws(() => append(null, { first: part, second: part }), /size limit/);
+});
+test('cumulative object key bytes are bounded before serialization', () => {
+  const keyA = 'a'.repeat(600000);
+  const keyB = 'b'.repeat(600000);
+  assert.throws(() => canonical({ [keyA]: 1, [keyB]: 2 }), /size limit/);
+});
