@@ -80,7 +80,7 @@ export function append(previous, payload) {
   canonicalSnapshot(stablePayload);
   let stablePrevious = null;
   if (previous !== null && previous !== undefined) {
-    stablePrevious = snapshot(previous);
+    stablePrevious = snapshot(previous, -1);
     if (!safeRecord(stablePrevious) || !Number.isSafeInteger(stablePrevious.sequence) ||
         stablePrevious.sequence < 1 || stablePrevious.sequence === Number.MAX_SAFE_INTEGER ||
         typeof stablePrevious.digest !== 'string' || !/^[0-9a-f]{64}$/.test(stablePrevious.digest) ||
@@ -95,7 +95,8 @@ export function append(previous, payload) {
 }
 export function verify(entries, options = {}) {
   try {
-    const stableEntries = snapshot(entries);
+    // Exclude chain-array and record wrappers from the payload nesting allowance.
+    const stableEntries = snapshot(entries, -2);
     const stableOptions = snapshot(options);
     if (!Array.isArray(stableEntries) || !stableOptions || Array.isArray(stableOptions)) return false;
     const keys = Object.keys(stableOptions);
