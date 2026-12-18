@@ -192,3 +192,13 @@ test('append does not invoke Proxy get traps on previous record', () => {
   assert.equal(verify([entry, next]), true);
   assert.equal(calls, 0);
 });
+
+test('shared acyclic graph cannot expand beyond cumulative traversal budget', () => {
+  let value = { leaf: true };
+  for (let i = 0; i < 28; i++) value = { left: value, right: value };
+  assert.throws(() => canonical(value), /traversal limit/);
+  assert.throws(() => append(null, value), /traversal limit/);
+});
+test('oversized scalar string is rejected before snapshot allocation', () => {
+  assert.throws(() => canonical('x'.repeat(1024 * 1024 + 1)), /size limit/);
+});
