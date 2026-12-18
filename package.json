@@ -1,0 +1,14 @@
+{
+  "name": "pallas-evidence-chain",
+  "version": "0.5.3",
+  "description": "Minimal tamper-evident audit chains for local developer tooling",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": "./index.mjs",
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
+}
