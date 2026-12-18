@@ -10,12 +10,16 @@ function spend(budget, amount = 1) {
   budget.visits += amount;
   if (budget.visits > MAX_VISITS) throw new RangeError('Payload traversal limit');
 }
+function chargeBytes(budget, value) {
+  budget.bytes += Buffer.byteLength(value, 'utf8');
+  if (budget.bytes > MAX_BYTES) throw new RangeError('JSON size limit');
+}
 
 // Snapshot own data descriptors once; avoid invoking caller get traps while serializing.
 // Proxy metadata traps can still execute. Do not treat executable Proxy objects as inert JSON.
-function snapshot(value, depth = 0, seen = new Set(), budget = { visits: 0 }) {
+function snapshot(value, depth = 0, seen = new Set(), budget = { visits: 0, bytes: 0 }) {
   spend(budget);
-  if (typeof value === 'string' && Buffer.byteLength(value, 'utf8') > MAX_BYTES) throw new RangeError('JSON size limit');
+  if (typeof value === 'string') chargeBytes(budget, value);
   if (depth > MAX_DEPTH) throw new RangeError('Payload nesting limit');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
@@ -48,6 +52,7 @@ function snapshot(value, depth = 0, seen = new Set(), budget = { visits: 0 }) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) throw new TypeError('Accessors and non-enumerable fields unsupported');
       if (BLOCKED.test(key)) throw new Error('Potentially sensitive field rejected');
+      chargeBytes(budget, key);
       Object.defineProperty(result, key, { value: snapshot(descriptor.value, depth + 1, seen, budget), enumerable: true, writable: true, configurable: true });
     }
     return result;
