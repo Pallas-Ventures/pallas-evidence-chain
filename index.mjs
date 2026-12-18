@@ -5,51 +5,57 @@ const MAX_DEPTH = 32;
 const MAX_BYTES = 1024 * 1024;
 const MAX_ITEMS = 10000;
 
-function validate(value, depth = 0, seen = new Set()) {
+// Snapshot own data descriptors once; avoid invoking caller get traps while serializing.
+// Proxy metadata traps can still execute. Do not treat executable Proxy objects as inert JSON.
+function snapshot(value, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) throw new RangeError('Payload nesting limit');
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
-  if (typeof value === 'number') { if (!Number.isFinite(value)) throw new TypeError('Non-finite number'); return; }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError('Non-finite number');
+    return value;
+  }
   if (!value || typeof value !== 'object') throw new TypeError('Unsupported JSON value');
   if (seen.has(value)) throw new TypeError('Cyclic value');
-  if (Object.getOwnPropertySymbols(value).length) throw new TypeError('Symbol keys unsupported');
-  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new TypeError('Plain JSON objects only');
+  const array = Array.isArray(value);
+  if (!array && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new TypeError('Plain JSON objects only');
   seen.add(value);
-  if (Array.isArray(value)) {
-    if (value.length > MAX_ITEMS) throw new RangeError('Array item limit');
-    for (const key of Reflect.ownKeys(value)) {
-      if (key === 'length') continue;
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!/^(0|[1-9]\d*)$/.test(key) || !descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) throw new TypeError('Unexpected array property or accessor');
+  try {
+    const keys = Reflect.ownKeys(value);
+    if (keys.length > MAX_ITEMS + (array ? 1 : 0)) throw new RangeError(array ? 'Array item limit' : 'Object property limit');
+    if (array) {
+      const length = Object.getOwnPropertyDescriptor(value, 'length');
+      if (!length || !Number.isSafeInteger(length.value) || length.value > MAX_ITEMS) throw new RangeError('Array item limit');
+      const result = new Array(length.value);
+      if (keys.length !== length.value + 1) throw new TypeError('Unexpected array property or Sparse array');
+      for (let i = 0; i < length.value; i++) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(i));
+        if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) throw new TypeError('Unexpected array property or accessor');
+        result[i] = snapshot(descriptor.value, depth + 1, seen);
+      }
+      return result;
     }
-    for (let i=0;i<value.length;i++) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, String(i));
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('Sparse arrays unsupported');
-      validate(descriptor.value,depth+1,seen);
-    }
-  } else {
-    if (Reflect.ownKeys(value).length > MAX_ITEMS) throw new RangeError('Object property limit');
-    for (const key of Reflect.ownKeys(value)) {
+    const result = Object.create(null);
+    for (const key of keys) {
+      if (typeof key !== 'string') throw new TypeError('Symbol keys unsupported');
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) throw new TypeError('Accessors and non-enumerable fields unsupported');
       if (BLOCKED.test(key)) throw new Error('Potentially sensitive field rejected');
-      validate(descriptor.value,depth+1,seen);
+      Object.defineProperty(result, key, { value: snapshot(descriptor.value, depth + 1, seen), enumerable: true, writable: true, configurable: true });
     }
-  }
-  seen.delete(value);
+    return result;
+  } finally { seen.delete(value); }
 }
-
 function serialize(value) {
   if (Array.isArray(value)) return `[${value.map(serialize).join(',')}]`;
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${serialize(value[key])}`).join(',')}}`;
   return JSON.stringify(value);
 }
-
-export function canonical(value) {
-  validate(value);
+function canonicalSnapshot(value) {
   const output = serialize(value);
-  if (Buffer.byteLength(output,'utf8') > MAX_BYTES) throw new RangeError('JSON size limit');
+  if (Buffer.byteLength(output, 'utf8') > MAX_BYTES) throw new RangeError('JSON size limit');
   return output;
 }
+export function canonical(value) { return canonicalSnapshot(snapshot(value)); }
 export function digest(value) {
   return createHash('sha256').update(canonical(value),'utf8').digest('hex');
 }
@@ -64,12 +70,13 @@ function safeRecord(record) {
 }
 
 export function append(previous, payload) {
-  canonical(payload);
+  const stablePayload = snapshot(payload);
+  canonicalSnapshot(stablePayload);
   if (previous !== null && previous !== undefined) {
     if (!safeRecord(previous) || !Number.isSafeInteger(previous.sequence) || previous.sequence < 1 || previous.sequence === Number.MAX_SAFE_INTEGER || typeof previous.digest !== 'string' || !/^[0-9a-f]{64}$/.test(previous.digest)) throw new TypeError('Invalid previous record');
     if (!verify([previous], {allowPartial:true})) throw new TypeError('Invalid previous record');
   }
-  const entry = { sequence: previous ? previous.sequence + 1 : 1, previousDigest: previous ? previous.digest : null, payload: structuredClone(payload) };
+  const entry = { sequence: previous ? previous.sequence + 1 : 1, previousDigest: previous ? previous.digest : null, payload: stablePayload };
   return { ...entry, digest: digest(entry) };
 }
 export function verify(entries, options = {}) {
