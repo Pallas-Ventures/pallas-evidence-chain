@@ -4,10 +4,18 @@ const BLOCKED = /(?:password|passwd|secret|token|api[_-]?key|credential|private[
 const MAX_DEPTH = 32;
 const MAX_BYTES = 1024 * 1024;
 const MAX_ITEMS = 10000;
+const MAX_VISITS = 100000;
+
+function spend(budget, amount = 1) {
+  budget.visits += amount;
+  if (budget.visits > MAX_VISITS) throw new RangeError('Payload traversal limit');
+}
 
 // Snapshot own data descriptors once; avoid invoking caller get traps while serializing.
 // Proxy metadata traps can still execute. Do not treat executable Proxy objects as inert JSON.
-function snapshot(value, depth = 0, seen = new Set()) {
+function snapshot(value, depth = 0, seen = new Set(), budget = { visits: 0 }) {
+  spend(budget);
+  if (typeof value === 'string' && Buffer.byteLength(value, 'utf8') > MAX_BYTES) throw new RangeError('JSON size limit');
   if (depth > MAX_DEPTH) throw new RangeError('Payload nesting limit');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
@@ -30,7 +38,7 @@ function snapshot(value, depth = 0, seen = new Set()) {
       for (let i = 0; i < length.value; i++) {
         const descriptor = Object.getOwnPropertyDescriptor(value, String(i));
         if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) throw new TypeError('Unexpected array property or accessor');
-        result[i] = snapshot(descriptor.value, depth + 1, seen);
+        result[i] = snapshot(descriptor.value, depth + 1, seen, budget);
       }
       return result;
     }
