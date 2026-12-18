@@ -22,7 +22,7 @@ This library provides **tamper evidence, not tamper prevention, authentication, 
 
 The key-name filter is defense in depth, **not DLP**: secrets can be present in values or fields with innocuous names. Never submit secrets or personal data as payloads. The canonical format is project-specific, not RFC 8785/JCS.
 
-JSON nesting is capped at 32 levels; serialized canonical values at 1 MiB; arrays, objects and evidence chains at 10,000 elements/fields/records. These limits are partial and do not defend against all hostile Proxies, large upstream inputs, or CPU/memory denial of service. Apply independent upstream request limits and process-level resource controls. Do not rely on this library to authorize production changes.
+JSON payload nesting is capped at 32 levels; serialized canonical values at 1 MiB; arrays, objects and evidence chains at 10,000 elements/fields/records. Snapshot traversal has a cumulative 100,000-visit limit, including repeated references in shared acyclic object graphs. An oversized scalar string is rejected before snapshot allocation. These are bounded-processing defenses, **not** a guarantee against CPU/memory denial of service: large inputs, many strings or object keys, and hostile Proxy metadata traps can still consume resources. The library snapshots own data descriptors and does not invoke ordinary property getters, but `getPrototypeOf`, `ownKeys` and `getOwnPropertyDescriptor` Proxy traps may execute arbitrary caller code. For untrusted external input, parse constrained JSON rather than passing executable JavaScript objects or Proxies; enforce upstream byte/time limits and process isolation. Do not rely on this library to authorize production changes.
 
 ## Provenance and license
 
