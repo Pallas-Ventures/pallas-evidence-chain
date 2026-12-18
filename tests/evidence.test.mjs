@@ -202,3 +202,18 @@ test('shared acyclic graph cannot expand beyond cumulative traversal budget', ()
 test('oversized scalar string is rejected before snapshot allocation', () => {
   assert.throws(() => canonical('x'.repeat(1024 * 1024 + 1)), /size limit/);
 });
+
+test('payload depth 32 survives append, verify, and chained append', () => {
+  let payload = true;
+  for (let i = 0; i < 32; i++) payload = { next: payload };
+  const first = append(null, payload);
+  assert.equal(verify([first]), true);
+  const second = append(first, { event: 'next' });
+  assert.equal(verify([first, second]), true);
+});
+test('payload depth 33 is rejected consistently', () => {
+  let payload = true;
+  for (let i = 0; i < 33; i++) payload = { next: payload };
+  assert.throws(() => canonical(payload), /nesting/);
+  assert.throws(() => append(null, payload), /nesting/);
+});
